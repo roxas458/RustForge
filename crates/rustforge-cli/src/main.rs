@@ -37,7 +37,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         "validate" => {
-            let status = std::process::Command::new("rustc").args(["--edition=2021", "--crate-type=lib", "--emit=metadata", "-o"]).arg(if cfg!(windows) { "NUL" } else { "/dev/null" }).arg("--").arg(&file).status()?;
+            let dir = std::env::temp_dir().join(format!("rustforge-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));
+            std::fs::create_dir(&dir)?;
+            let result = std::process::Command::new("rustc").args(["--edition=2021", "--crate-type=lib", "--emit=metadata", "-o"]).arg(dir.join("check.rmeta")).arg("--").arg(&file).status();
+            std::fs::remove_dir_all(&dir)?;
+            let status = result?;
             if !status.success() { return Err("Rust validation failed".into()); }
         }
         "c2rust" => {
