@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rustforge-core", "crates/rustforge-cli"]
+members = ["crates/rustforge-core", "crates/rustforge-cli", "crates/rustforge-ir", "crates/rustforge-codegen"]
 
 [workspace.package]
 version = "0.1.0"
