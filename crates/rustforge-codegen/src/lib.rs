@@ -63,3 +63,36 @@ mod array_tests {
     #[test] fn nested_array() { assert_eq!(rust_type("float[2][3]").unwrap(), "[[f32; 3]; 2]"); }
     #[test] fn rejects_variable_array() { assert!(rust_type("int[n]").is_err()); }
 }
+
+pub fn generate_function(f: &rustforge_ir::functions::Function) -> Result<String,String> {
+    use rustforge_ir::functions::Expr;
+    if !ident(&f.name) { return Err("invalid function name".into()); }
+    fn emit(e:&Expr, count:usize)->Result<String,String> {
+        Ok(match e {
+            Expr::Literal(v)=>format!("{v}u32"),
+            Expr::Param(i) if *i<count=>format!("p{i}"),
+            Expr::Param(_)=>return Err("invalid parameter".into()),
+            Expr::Binary{op,lhs,rhs}=>{
+                let a=emit(lhs,count)?; let b=emit(rhs,count)?;
+                match op.as_str(){
+                    "+"=>format!("({a}).wrapping_add({b})"),
+                    "-"=>format!("({a}).wrapping_sub({b})"),
+                    "*"=>format!("({a}).wrapping_mul({b})"),
+                    "&"|"|"|"^"=>format!("({a} {op} {b})"),
+                    _=>return Err("invalid operator".into()),
+                }
+            }
+        })
+    }
+    let args=(0..f.params).map(|i|format!("p{i}: u32")).collect::<Vec<_>>().join(", ");
+    Ok(format!("pub fn r#{}({args}) -> u32 {{ {} }}",f.name,emit(&f.result,f.params)?))
+}
+#[cfg(test)]
+mod function_tests {
+    use super::*;
+    use rustforge_ir::functions::{Expr,Function};
+    #[test] fn wrapping_add(){
+        let f=Function{name:"add".into(),params:1,result:Expr::Binary{op:"+".into(),lhs:Box::new(Expr::Param(0)),rhs:Box::new(Expr::Literal(1))}};
+        assert!(generate_function(&f).unwrap().contains("wrapping_add"));
+    }
+}
