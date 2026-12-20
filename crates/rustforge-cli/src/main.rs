@@ -1,12 +1,14 @@
 use std::{path::Path, collections::BTreeMap};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let command = args.next().ok_or("Usage: rustforge-cli analyze|ir|generate|database FILE [clang flags]")?;
+    let command = args.next().ok_or("Usage: rustforge-cli analyze|ir|generate|graph|database|replay|validate|c2rust FILE [clang flags]")?;
     let file = args.next().ok_or("Missing file")?;
     match command.as_str() {
-        "analyze" | "ir" | "generate" => {
+        "analyze" | "ir" | "generate" | "graph" => {
             let ast = rustforge_core::clang_ast(Path::new(&file), &args.collect::<Vec<_>>())?;
-            if command == "analyze" {
+            if command == "graph" {
+                println!("{}", serde_json::to_string_pretty(&rustforge_core::graph::from_ast(&ast))?);
+            } else if command == "analyze" {
                 println!("{}", serde_json::to_string_pretty(&rustforge_core::analyze_ast(&ast))?);
             } else {
                 let records = rustforge_ir::records(&ast);
@@ -27,6 +29,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
             }
+        }
+        "replay" => {
+            for entry in rustforge_core::compilation_database(Path::new(&file))? {
+                let ast = rustforge_core::replay::ast(&entry)?;
+                println!("{}", serde_json::to_string(&rustforge_core::analyze_ast(&ast))?);
+            }
+        }
+        "validate" => {
+            let status = std::process::Command::new("rustc").args(["--edition=2021", "--crate-type=lib", "--emit=metadata", "-o"]).arg(if cfg!(windows) { "NUL" } else { "/dev/null" }).arg("--").arg(&file).status()?;
+            if !status.success() { return Err("Rust validation failed".into()); }
+        }
+        "c2rust" => {
+            let database = std::fs::canonicalize(&file)?;
+            let status = std::process::Command::new("c2rust").arg("transpile").arg(database).status()?;
+            if !status.success() { return Err("C2Rust failed".into()); }
         }
         "database" => {
             for entry in rustforge_core::compilation_database(Path::new(&file))? {
