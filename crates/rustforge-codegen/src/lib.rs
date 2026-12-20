@@ -87,20 +87,31 @@ pub fn generate_function(f: &rustforge_ir::functions::Function) -> Result<String
             }
         })
     }
-    let args=(0..f.params).map(|i|format!("p{i}: {}", f.ty.rust_name())).collect::<Vec<_>>().join(", ");
+    let args=(0..f.params).map(|i|format!("mut p{i}: {}", f.ty.rust_name())).collect::<Vec<_>>().join(", ");
     use rustforge_ir::functions::Stmt;
-    let mut count=f.params;
+    fn statements(stmts:&[Stmt],mut count:usize,ty:rustforge_ir::types::ScalarType)->Result<String,String>{
+    fn condition(c:&rustforge_ir::functions::Condition,count:usize,ty:rustforge_ir::types::ScalarType)->Result<String,String>{
+        if !["==","!=","<",">","<=",">="].contains(&c.op.as_str()){return Err("invalid comparison".into());}
+        Ok(format!("{} {} {}",emit(&c.lhs,count,ty)?,c.op,emit(&c.rhs,count,ty)?))
+    }
     let mut body=String::new();
-    for stmt in &f.body {
+    for stmt in stmts {
         match stmt {
             Stmt::Let{slot,value} if *slot==count => {
-                body.push_str(&format!("let p{slot}: {} = {};\n",f.ty.rust_name(),emit(value,count,f.ty)?));
+                body.push_str(&format!("let mut p{slot}: {} = {};\n",ty.rust_name(),emit(value,count,ty)?));
                 count+=1;
             }
-            Stmt::Return(value)=>body.push_str(&format!("return {};\n",emit(value,count,f.ty)?)),
+            Stmt::Return(value)=>body.push_str(&format!("return {};\n",emit(value,count,ty)?)),
+            Stmt::Assign{slot,value} if *slot<count=>body.push_str(&format!("p{slot} = {};\n",emit(value,count,ty)?)),
+            Stmt::Block(inner)=>body.push_str(&format!("{{\n{}}}\n",statements(inner,count,ty)?)),
+            Stmt::If{cond,yes,no}=>body.push_str(&format!("if {} {{\n{}}} else {{\n{}}}\n",condition(cond,count,ty)?,statements(yes,count,ty)?,statements(no,count,ty)?)),
+            Stmt::While{cond,body:inner}=>body.push_str(&format!("while {} {{\n{}}}\n",condition(cond,count,ty)?,statements(inner,count,ty)?)),
             _=>return Err("invalid local slot".into()),
         }
     }
+    Ok(body)
+    }
+    let body=statements(&f.body,f.params,f.ty)?;
     Ok(format!("pub fn r#{}({args}) -> {} {{\n{body}}}",f.name,f.ty.rust_name()))
 }
 #[cfg(test)]
