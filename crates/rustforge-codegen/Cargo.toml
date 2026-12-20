@@ -1,0 +1,7 @@
+[package]
+name = "rustforge-codegen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[dependencies]
+rustforge-ir = { path = "../rustforge-ir" }
