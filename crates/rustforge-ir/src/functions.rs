@@ -5,7 +5,9 @@ pub enum Expr { Signed(i32), Float(String), Literal(u32), Param(usize), Binary {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Function { pub name: String, pub params: usize, pub ty: super::types::ScalarType, pub body: Vec<Stmt> }
 #[derive(Debug, Serialize, Deserialize)]
-pub enum Stmt { Let { slot: usize, value: Expr }, Return(Expr) }
+pub enum Stmt { Let { slot: usize, value: Expr }, Return(Expr), Assign { slot: usize, value: Expr }, Block(Vec<Stmt>), If { cond: Condition, yes: Vec<Stmt>, no: Vec<Stmt> }, While { cond: Condition, body: Vec<Stmt> } }
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Condition { pub op: String, pub lhs: Expr, pub rhs: Expr }
 pub fn parse(n: &Value) -> Result<Function, String> {
     if n["kind"] != "FunctionDecl" || n["variadic"] == true { return Err("unsupported signature".into()); }
     let signature = n["type"]["qualType"].as_str().ok_or("missing signature")?;
@@ -50,8 +52,15 @@ pub fn parse(n: &Value) -> Result<Function, String> {
             _ => Err("unsupported expression".into()),
         }
     }
+    fn condition(n:&Value, ids:&[&str], ty:super::types::ScalarType)->Result<Condition,String>{
+        if n["kind"]=="ParenExpr" { return condition(&n["inner"][0],ids,ty); }
+        let op=n["opcode"].as_str().ok_or("unsupported condition")?;
+        if n["kind"]!="BinaryOperator" || !["==","!=","<",">","<=",">="].contains(&op) { return Err("unsupported comparison".into()); }
+        Ok(Condition{op:op.into(),lhs:expr(&n["inner"][0],ids,ty)?,rhs:expr(&n["inner"][1],ids,ty)?})
+    }
+    fn block<'a>(stmts:&'a [Value], ids:&mut Vec<&'a str>, ret:&str, ty:super::types::ScalarType)->Result<Vec<Stmt>,String>{
     let mut body = Vec::new();
-    for (i, stmt) in stmts.iter().enumerate() {
+    for stmt in stmts {
         match stmt["kind"].as_str() {
             Some("DeclStmt") => {
                 let decls = stmt["inner"].as_array().ok_or("missing declaration")?;
@@ -63,10 +72,29 @@ pub fn parse(n: &Value) -> Result<Function, String> {
                     body.push(Stmt::Let{slot,value});
                 }
             }
-            Some("ReturnStmt") if i+1==stmts.len() => body.push(Stmt::Return(expr(&stmt["inner"][0],&ids,ty)?)),
+            Some("ReturnStmt") => body.push(Stmt::Return(expr(&stmt["inner"][0],&ids,ty)?)),
+            Some("BinaryOperator") if stmt["opcode"]=="=" && stmt["inner"][0]["kind"]=="DeclRefExpr" => {
+                let slot=ids.iter().position(|id|Some(*id)==stmt["inner"][0]["referencedDecl"]["id"].as_str()).ok_or("unknown assignment target")?;
+                body.push(Stmt::Assign{slot,value:expr(&stmt["inner"][1],ids,ty)?});
+            }
+            Some("CompoundStmt") => body.push(Stmt::Block(block(stmt["inner"].as_array().map(Vec::as_slice).unwrap_or(&[]),&mut ids.clone(),ret,ty)?)),
+            Some("IfStmt") | Some("WhileStmt") => {
+                let parts=stmt["inner"].as_array().ok_or("missing control flow")?;
+                let is_if=stmt["kind"]=="IfStmt";
+                if parts.len()<2 || parts.len()>if is_if {3} else {2} { return Err("unsupported control flow".into()); }
+                let cond=condition(&parts[0],ids,ty)?;
+                let yes=block(std::slice::from_ref(&parts[1]),&mut ids.clone(),ret,ty)?;
+                if is_if {
+                    let no=if parts.len()==3 {block(std::slice::from_ref(&parts[2]),&mut ids.clone(),ret,ty)?} else {Vec::new()};
+                    body.push(Stmt::If{cond,yes,no});
+                } else {body.push(Stmt::While{cond,body:yes});}
+            }
             _ => return Err("unsupported statement".into()),
         }
     }
+    Ok(body)
+    }
+    let body=block(stmts,&mut ids,ret,ty)?;
     if !matches!(body.last(),Some(Stmt::Return(_))) { return Err("missing final return".into()); }
     Ok(Function{name:n["name"].as_str().ok_or("missing name")?.into(),params,ty,body})
 }
