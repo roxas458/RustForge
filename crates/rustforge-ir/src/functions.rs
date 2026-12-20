@@ -3,7 +3,9 @@ use serde_json::Value;
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Expr { Signed(i32), Float(String), Literal(u32), Param(usize), Binary { op: String, lhs: Box<Expr>, rhs: Box<Expr> } }
 #[derive(Debug, Serialize, Deserialize)]
-pub struct Function { pub name: String, pub params: usize, pub ty: super::types::ScalarType, pub result: Expr }
+pub struct Function { pub name: String, pub params: usize, pub ty: super::types::ScalarType, pub body: Vec<Stmt> }
+#[derive(Debug, Serialize, Deserialize)]
+pub enum Stmt { Let { slot: usize, value: Expr }, Return(Expr) }
 pub fn parse(n: &Value) -> Result<Function, String> {
     if n["kind"] != "FunctionDecl" || n["variadic"] == true { return Err("unsupported signature".into()); }
     let signature = n["type"]["qualType"].as_str().ok_or("missing signature")?;
@@ -20,7 +22,7 @@ pub fn parse(n: &Value) -> Result<Function, String> {
         }
     }
     let stmts = body.ok_or("missing body")?["inner"].as_array().ok_or("missing statements")?;
-    if stmts.len()!=1 || stmts[0]["kind"]!="ReturnStmt" { return Err("only a single return is supported".into()); }
+    let params = ids.len();
     fn expr(n: &Value, ids: &[&str], ty: super::types::ScalarType) -> Result<Expr,String> {
         if super::types::ScalarType::from_clang(n["type"]["qualType"].as_str().unwrap_or(""))? != ty { return Err("unsupported expression type".into()); }
         match n["kind"].as_str() {
@@ -48,5 +50,23 @@ pub fn parse(n: &Value) -> Result<Function, String> {
             _ => Err("unsupported expression".into()),
         }
     }
-    Ok(Function{name:n["name"].as_str().ok_or("missing name")?.into(),params:ids.len(),ty,result:expr(&stmts[0]["inner"][0],&ids,ty)?})
+    let mut body = Vec::new();
+    for (i, stmt) in stmts.iter().enumerate() {
+        match stmt["kind"].as_str() {
+            Some("DeclStmt") => {
+                let decls = stmt["inner"].as_array().ok_or("missing declaration")?;
+                for d in decls {
+                    if d["kind"]!="VarDecl" || d["type"]["qualType"]!=ret || !d["storageClass"].is_null() { return Err("unsupported local".into()); }
+                    let value = expr(&d["inner"][0], &ids, ty)?;
+                    let slot = ids.len();
+                    ids.push(d["id"].as_str().ok_or("missing local id")?);
+                    body.push(Stmt::Let{slot,value});
+                }
+            }
+            Some("ReturnStmt") if i+1==stmts.len() => body.push(Stmt::Return(expr(&stmt["inner"][0],&ids,ty)?)),
+            _ => return Err("unsupported statement".into()),
+        }
+    }
+    if !matches!(body.last(),Some(Stmt::Return(_))) { return Err("missing final return".into()); }
+    Ok(Function{name:n["name"].as_str().ok_or("missing name")?.into(),params,ty,body})
 }
