@@ -1,3 +1,5 @@
+pub mod graph;
+pub mod replay;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{path::Path, process::Command, collections::BTreeSet};
