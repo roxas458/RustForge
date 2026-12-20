@@ -1,12 +1,29 @@
 use std::{path::Path, collections::BTreeMap};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let command = args.next().ok_or("Usage: rustforge-cli analyze|ir|generate|graph|database|replay|validate|c2rust FILE [clang flags]")?;
+    let command = args.next().ok_or("Usage: rustforge-cli analyze|ir|generate|functions|graph|database|replay|validate|c2rust FILE [clang flags]")?;
     let file = args.next().ok_or("Missing file")?;
     match command.as_str() {
-        "analyze" | "ir" | "generate" | "graph" => {
+        "analyze" | "ir" | "generate" | "functions" | "graph" => {
             let ast = rustforge_core::clang_ast(Path::new(&file), &args.collect::<Vec<_>>())?;
-            if command == "graph" {
+            if command == "functions" {
+                let nodes = ast["inner"].as_array().ok_or("missing translation unit")?;
+                let mut generated = BTreeMap::new();
+                for node in nodes {
+                    if node["kind"] != "FunctionDecl" { continue; }
+                    match rustforge_ir::functions::parse(node).and_then(|f| {
+                        let code = rustforge_codegen::generate_function(&f)?;
+                        Ok((f.name, code))
+                    }) {
+                        Ok((name, code)) => {
+                            if generated.insert(name, code).is_some() { return Err("ambiguous function name".into()); }
+                        }
+                        Err(e) => eprintln!("Skipped {}: {e}", node["name"]),
+                    }
+                }
+                if generated.is_empty() { return Err("no supported functions".into()); }
+                for code in generated.values() { println!("{code}"); }
+            } else if command == "graph" {
                 println!("{}", serde_json::to_string_pretty(&rustforge_core::graph::from_ast(&ast))?);
             } else if command == "analyze" {
                 println!("{}", serde_json::to_string_pretty(&rustforge_core::analyze_ast(&ast))?);
