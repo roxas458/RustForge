@@ -67,14 +67,17 @@ mod array_tests {
 pub fn generate_function(f: &rustforge_ir::functions::Function) -> Result<String,String> {
     use rustforge_ir::functions::Expr;
     if !ident(&f.name) { return Err("invalid function name".into()); }
-    fn emit(e:&Expr, count:usize)->Result<String,String> {
+    fn emit(e:&Expr, count:usize, ty:rustforge_ir::types::ScalarType)->Result<String,String> {
         Ok(match e {
             Expr::Literal(v)=>format!("{v}u32"),
+            Expr::Signed(v)=>format!("{v}i32"),
+            Expr::Float(v)=> { let x=v.parse::<f64>().map_err(|_| "invalid float")?; if !x.is_finite() { return Err("nonfinite float".into()); } format!("{}{}", x, ty.rust_name()) },
             Expr::Param(i) if *i<count=>format!("p{i}"),
             Expr::Param(_)=>return Err("invalid parameter".into()),
             Expr::Binary{op,lhs,rhs}=>{
-                let a=emit(lhs,count)?; let b=emit(rhs,count)?;
+                let a=emit(lhs,count,ty)?; let b=emit(rhs,count,ty)?;
                 match op.as_str(){
+                    "+"|"-"|"*" if ty != rustforge_ir::types::ScalarType::U32 => format!("({a} {op} {b})"),
                     "+"=>format!("({a}).wrapping_add({b})"),
                     "-"=>format!("({a}).wrapping_sub({b})"),
                     "*"=>format!("({a}).wrapping_mul({b})"),
@@ -84,15 +87,15 @@ pub fn generate_function(f: &rustforge_ir::functions::Function) -> Result<String
             }
         })
     }
-    let args=(0..f.params).map(|i|format!("p{i}: u32")).collect::<Vec<_>>().join(", ");
-    Ok(format!("pub fn r#{}({args}) -> u32 {{ {} }}",f.name,emit(&f.result,f.params)?))
+    let args=(0..f.params).map(|i|format!("p{i}: {}", f.ty.rust_name())).collect::<Vec<_>>().join(", ");
+    Ok(format!("pub fn r#{}({args}) -> {} {{ {} }}",f.name,f.ty.rust_name(),emit(&f.result,f.params,f.ty)?))
 }
 #[cfg(test)]
 mod function_tests {
     use super::*;
     use rustforge_ir::functions::{Expr,Function};
     #[test] fn wrapping_add(){
-        let f=Function{name:"add".into(),params:1,result:Expr::Binary{op:"+".into(),lhs:Box::new(Expr::Param(0)),rhs:Box::new(Expr::Literal(1))}};
+        let f=Function{name:"add".into(),params:1,ty:rustforge_ir::types::ScalarType::U32,result:Expr::Binary{op:"+".into(),lhs:Box::new(Expr::Param(0)),rhs:Box::new(Expr::Literal(1))}};
         assert!(generate_function(&f).unwrap().contains("wrapping_add"));
     }
 }
