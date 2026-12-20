@@ -88,14 +88,27 @@ pub fn generate_function(f: &rustforge_ir::functions::Function) -> Result<String
         })
     }
     let args=(0..f.params).map(|i|format!("p{i}: {}", f.ty.rust_name())).collect::<Vec<_>>().join(", ");
-    Ok(format!("pub fn r#{}({args}) -> {} {{ {} }}",f.name,f.ty.rust_name(),emit(&f.result,f.params,f.ty)?))
+    use rustforge_ir::functions::Stmt;
+    let mut count=f.params;
+    let mut body=String::new();
+    for stmt in &f.body {
+        match stmt {
+            Stmt::Let{slot,value} if *slot==count => {
+                body.push_str(&format!("let p{slot}: {} = {};\n",f.ty.rust_name(),emit(value,count,f.ty)?));
+                count+=1;
+            }
+            Stmt::Return(value)=>body.push_str(&format!("return {};\n",emit(value,count,f.ty)?)),
+            _=>return Err("invalid local slot".into()),
+        }
+    }
+    Ok(format!("pub fn r#{}({args}) -> {} {{\n{body}}}",f.name,f.ty.rust_name()))
 }
 #[cfg(test)]
 mod function_tests {
     use super::*;
     use rustforge_ir::functions::{Expr,Function};
     #[test] fn wrapping_add(){
-        let f=Function{name:"add".into(),params:1,ty:rustforge_ir::types::ScalarType::U32,result:Expr::Binary{op:"+".into(),lhs:Box::new(Expr::Param(0)),rhs:Box::new(Expr::Literal(1))}};
+        let f=Function{name:"add".into(),params:1,ty:rustforge_ir::types::ScalarType::U32,body:vec![rustforge_ir::functions::Stmt::Return(Expr::Binary{op:"+".into(),lhs:Box::new(Expr::Param(0)),rhs:Box::new(Expr::Literal(1))})]};
         assert!(generate_function(&f).unwrap().contains("wrapping_add"));
     }
 }
