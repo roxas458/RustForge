@@ -7,6 +7,6 @@ int main(void) {
     for (unsigned i=0; i<7; ++i)
         for (unsigned j=0; j<7; ++j) {
             unsigned a=values[i], b=values[j];
-            printf("%u %u %u %u %u\n",rf_add(a,b),rf_sub(a,b),rf_mul(a,b),rf_xor(a,b),rf_local(a,b));
+            printf("%u %u %u %u %u %u\n",rf_add(a,b),rf_sub(a,b),rf_mul(a,b),rf_xor(a,b),rf_local(a,b),rf_control(a,b));
         }
 }
