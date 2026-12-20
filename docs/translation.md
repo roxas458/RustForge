@@ -1,0 +1,3 @@
+# Experimental translation pipeline
+
+Install Clang and Rust. Run `cargo run -p rustforge-cli -- generate examples/vector.c` to emit simple scalar records. Save stdout to a Rust file and run `cargo run -p rustforge-cli -- validate generated.rs`. Graph emits preliminary direct call edges. Replay accepts only structured compilation database arguments and stops on unsupported flags. The optional `c2rust` command invokes an installed C2Rust executable; use only trusted source trees and databases, as the external tool can write generated files. No behavioral equivalence is implied. Quake validation remains pending.
