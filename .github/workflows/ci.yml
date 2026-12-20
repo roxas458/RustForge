@@ -20,3 +20,12 @@ jobs:
       - run: cargo run -p rustforge-cli -- generate examples/vector.c > generated.rs
       - run: grep -q Vector3 generated.rs
       - run: cargo run -p rustforge-cli -- validate generated.rs
+      - name: Compare C and generated Rust arithmetic
+        run: |
+          mkdir -p target/differential
+          cargo run -p rustforge-cli -- functions examples/arithmetic.c > target/differential/functions.rs
+          clang -std=c11 tests/differential.c -o target/differential/c-test
+          RF_GENERATED_DIR="$PWD/target/differential" rustc --edition=2021 tests/differential.rs -o target/differential/rust-test
+          target/differential/c-test > target/differential/c.txt
+          target/differential/rust-test > target/differential/rust.txt
+          diff -u target/differential/c.txt target/differential/rust.txt
