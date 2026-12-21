@@ -89,7 +89,7 @@ pub fn generate_function(f: &rustforge_ir::functions::Function) -> Result<String
     }
     let args=(0..f.params).map(|i|format!("mut p{i}: {}", f.ty.rust_name())).collect::<Vec<_>>().join(", ");
     use rustforge_ir::functions::Stmt;
-    fn statements(stmts:&[Stmt],mut count:usize,ty:rustforge_ir::types::ScalarType)->Result<String,String>{
+    fn statements(stmts:&[Stmt],mut count:usize,ty:rustforge_ir::types::ScalarType, cont:Option<&str>)->Result<String,String>{
     fn condition(c:&rustforge_ir::functions::Condition,count:usize,ty:rustforge_ir::types::ScalarType)->Result<String,String>{
         if !["==","!=","<",">","<=",">="].contains(&c.op.as_str()){return Err("invalid comparison".into());}
         Ok(format!("{} {} {}",emit(&c.lhs,count,ty)?,c.op,emit(&c.rhs,count,ty)?))
@@ -103,15 +103,22 @@ pub fn generate_function(f: &rustforge_ir::functions::Function) -> Result<String
             }
             Stmt::Return(value)=>body.push_str(&format!("return {};\n",emit(value,count,ty)?)),
             Stmt::Assign{slot,value} if *slot<count=>body.push_str(&format!("p{slot} = {};\n",emit(value,count,ty)?)),
-            Stmt::Block(inner)=>body.push_str(&format!("{{\n{}}}\n",statements(inner,count,ty)?)),
-            Stmt::If{cond,yes,no}=>body.push_str(&format!("if {} {{\n{}}} else {{\n{}}}\n",condition(cond,count,ty)?,statements(yes,count,ty)?,statements(no,count,ty)?)),
-            Stmt::While{cond,body:inner}=>body.push_str(&format!("while {} {{\n{}}}\n",condition(cond,count,ty)?,statements(inner,count,ty)?)),
+            Stmt::Block(inner)=>body.push_str(&format!("{{\n{}}}\n",statements(inner,count,ty,cont)?)),
+            Stmt::If{cond,yes,no}=>body.push_str(&format!("if {} {{\n{}}} else {{\n{}}}\n",condition(cond,count,ty)?,statements(yes,count,ty,cont)?,statements(no,count,ty,cont)?)),
+            Stmt::While{cond,body:inner}=>body.push_str(&format!("while {} {{\n{}}}\n",condition(cond,count,ty)?,statements(inner,count,ty,Some("continue;"))?)),
+            Stmt::DoWhile{cond,body:inner}=>{
+                let check=condition(cond,count,ty)?;
+                let next=format!("if !({check}) {{ break; }} continue;");
+                body.push_str(&format!("loop {{\n{{\n{}}}\nif !({check}) {{ break; }}\n}}\n",statements(inner,count,ty,Some(&next))?));
+            }
+            Stmt::Break if cont.is_some()=>body.push_str("break;\n"),
+            Stmt::Continue if cont.is_some()=>{body.push_str(cont.unwrap());body.push('\n');}
             _=>return Err("invalid local slot".into()),
         }
     }
     Ok(body)
     }
-    let body=statements(&f.body,f.params,f.ty)?;
+    let body=statements(&f.body,f.params,f.ty,None)?;
     Ok(format!("pub fn r#{}({args}) -> {} {{\n{body}}}",f.name,f.ty.rust_name()))
 }
 #[cfg(test)]
