@@ -5,7 +5,7 @@ pub enum Expr { Signed(i32), Float(String), Literal(u32), Param(usize), Binary {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Function { pub name: String, pub params: usize, pub ty: super::types::ScalarType, pub body: Vec<Stmt> }
 #[derive(Debug, Serialize, Deserialize)]
-pub enum Stmt { Let { slot: usize, value: Expr }, Return(Expr), Assign { slot: usize, value: Expr }, Block(Vec<Stmt>), If { cond: Condition, yes: Vec<Stmt>, no: Vec<Stmt> }, While { cond: Condition, body: Vec<Stmt> } }
+pub enum Stmt { Let { slot: usize, value: Expr }, Return(Expr), Assign { slot: usize, value: Expr }, Block(Vec<Stmt>), If { cond: Condition, yes: Vec<Stmt>, no: Vec<Stmt> }, While { cond: Condition, body: Vec<Stmt> }, DoWhile { cond: Condition, body: Vec<Stmt> }, Break, Continue }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Condition { pub op: String, pub lhs: Expr, pub rhs: Expr }
 pub fn parse(n: &Value) -> Result<Function, String> {
@@ -58,7 +58,7 @@ pub fn parse(n: &Value) -> Result<Function, String> {
         if n["kind"]!="BinaryOperator" || !["==","!=","<",">","<=",">="].contains(&op) { return Err("unsupported comparison".into()); }
         Ok(Condition{op:op.into(),lhs:expr(&n["inner"][0],ids,ty)?,rhs:expr(&n["inner"][1],ids,ty)?})
     }
-    fn block<'a>(stmts:&'a [Value], ids:&mut Vec<&'a str>, ret:&str, ty:super::types::ScalarType)->Result<Vec<Stmt>,String>{
+    fn block<'a>(stmts:&'a [Value], ids:&mut Vec<&'a str>, ret:&str, ty:super::types::ScalarType, in_loop:bool)->Result<Vec<Stmt>,String>{
     let mut body = Vec::new();
     for stmt in stmts {
         match stmt["kind"].as_str() {
@@ -77,15 +77,24 @@ pub fn parse(n: &Value) -> Result<Function, String> {
                 let slot=ids.iter().position(|id|Some(*id)==stmt["inner"][0]["referencedDecl"]["id"].as_str()).ok_or("unknown assignment target")?;
                 body.push(Stmt::Assign{slot,value:expr(&stmt["inner"][1],ids,ty)?});
             }
-            Some("CompoundStmt") => body.push(Stmt::Block(block(stmt["inner"].as_array().map(Vec::as_slice).unwrap_or(&[]),&mut ids.clone(),ret,ty)?)),
+            Some("BreakStmt") if in_loop => body.push(Stmt::Break),
+            Some("ContinueStmt") if in_loop => body.push(Stmt::Continue),
+            Some("DoStmt") => {
+                let parts=stmt["inner"].as_array().ok_or("missing do body")?;
+                if parts.len()!=2 { return Err("unsupported do loop".into()); }
+                let cond=condition(&parts[1],ids,ty)?;
+                let inner=block(std::slice::from_ref(&parts[0]),&mut ids.clone(),ret,ty,true)?;
+                body.push(Stmt::DoWhile{cond,body:inner});
+            }
+            Some("CompoundStmt") => body.push(Stmt::Block(block(stmt["inner"].as_array().map(Vec::as_slice).unwrap_or(&[]),&mut ids.clone(),ret,ty,in_loop)?)),
             Some("IfStmt") | Some("WhileStmt") => {
                 let parts=stmt["inner"].as_array().ok_or("missing control flow")?;
                 let is_if=stmt["kind"]=="IfStmt";
                 if parts.len()<2 || parts.len()>if is_if {3} else {2} { return Err("unsupported control flow".into()); }
                 let cond=condition(&parts[0],ids,ty)?;
-                let yes=block(std::slice::from_ref(&parts[1]),&mut ids.clone(),ret,ty)?;
+                let yes=block(std::slice::from_ref(&parts[1]),&mut ids.clone(),ret,ty,in_loop || !is_if)?;
                 if is_if {
-                    let no=if parts.len()==3 {block(std::slice::from_ref(&parts[2]),&mut ids.clone(),ret,ty)?} else {Vec::new()};
+                    let no=if parts.len()==3 {block(std::slice::from_ref(&parts[2]),&mut ids.clone(),ret,ty,in_loop)?} else {Vec::new()};
                     body.push(Stmt::If{cond,yes,no});
                 } else {body.push(Stmt::While{cond,body:yes});}
             }
@@ -94,7 +103,7 @@ pub fn parse(n: &Value) -> Result<Function, String> {
     }
     Ok(body)
     }
-    let body=block(stmts,&mut ids,ret,ty)?;
+    let body=block(stmts,&mut ids,ret,ty,false)?;
     if !matches!(body.last(),Some(Stmt::Return(_))) { return Err("missing final return".into()); }
     Ok(Function{name:n["name"].as_str().ok_or("missing name")?.into(),params,ty,body})
 }
